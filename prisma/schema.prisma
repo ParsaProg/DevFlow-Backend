@@ -1,0 +1,23 @@
+// prisma/schema.prisma
+
+// This file is the Prisma schema file,
+// Learn more about it in the docs: https://pris.ly/prisma-schema
+
+generator client {
+    provider = "prisma-client-js"
+}
+
+datasource db {
+    provider = "postgresql"
+}
+
+model User {
+    id           Int        @id @default(autoincrement())
+    email        String     @unique
+    password     String
+    firstName    String
+    lastName     String
+    refreshToken String?    @db.Text
+    createdAt    DateTime   @default(now())
+    updatedAt    DateTime   @updatedAt
+}
