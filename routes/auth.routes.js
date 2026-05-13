@@ -1,16 +1,161 @@
 import { Router } from "express";
+import jwt from "jsonwebtoken";
+import { JWT_SECRET } from "../configs/env.js";
+import bcrypt from "bcryptjs";
+import { prisma } from "../configs/prisma.js";
+import accessTokenFunction from "../constants/acess-token.js";
 
 const authRouter = Router();
 
-authRouter.post("/sign-up", (req, res) => {
-  res.send({ message: "sign-up" });
+authRouter.post("/sign-up", async (req, res) => {
+  try {
+    const { email, firstName, lastName, password } = req.body;
+
+    // Step 1 - basic validation
+    if (!email || !firstName || !lastName || !password) {
+      return res.status(400).json({ message: "All fields are required" });
+    }
+    // Step 2 - check if user already exist
+    // We use findUnique because the 'email' field has the @unique attribute in schema.prisma
+    const existingUser = await prisma.user.findUnique({
+      where: { email: email },
+    });
+
+    if (existingUser) {
+      return res
+        .status(400)
+        .json({ message: "User with this email already exist." });
+    }
+
+    // Step 3 - Hashing the Password
+    // The second argument (10) is the "salt rounds" or cost factor
+
+    const salt = await bcrypt.genSalt(10);
+    const hashedPassword = await bcrypt.hash(password, salt);
+
+    const newUser = await prisma.user.create({
+      data: {
+        email,
+        firstName,
+        lastName,
+        password: hashedPassword,
+      },
+    });
+
+    // const token = jwt.sign({ userId: newUser.id }, JWT_SECRET, {
+    //   expiresIn: "1h",
+    // });
+
+    res.status(201).json({
+      message: "User created successfully",
+      user: {
+        id: newUser.id,
+        email: newUser.email,
+        name: `${newUser.firstName}-${newUser.lastName}`,
+      },
+    });
+  } catch (error) {
+    console.error("Sign-up error", error);
+    res.status(500).json({ message: "Internal server error" });
+  }
 });
 
-authRouter.post("/sign-in", (req, res) => {
-  res.send({ message: "sign-in" });
+authRouter.post("/sign-in", async (req, res) => {
+  try {
+    const { email, password } = req.body;
+
+    // 1. Validation: Ensure both fields are provided.
+    if (!email || !password) {
+      return res
+        .status(400)
+        .json({ message: "Email and password are required" });
+    }
+
+    // 2. Database Lookup: find the user by unique email.
+    const user = await prisma.user.findUnique({
+      where: { email: email },
+    });
+
+    // 3. Check Existence: If no user found, return a generic error
+    if (!user) {
+      return res.status(401).json({ message: "Invalid email or password" });
+    }
+
+    // 4. Password verification | authentication: Compare plain text input with the stored hash.
+    const isPasswordValid = await bcrypt.compare(password, user.password);
+    if (!isPasswordValid) {
+      return res
+        .status(401)
+        .json({ message: "The email or password is wrong!" });
+    }
+
+    // 5 Token Generation: Create the JWT if credentials are correct
+    const accessToken = jwt.sign({ userId: user.id }, JWT_SECRET, {
+      expiresIn: "15m",
+    });
+
+    // 6. Generate Refresh Token (Long-lived)
+    const refreshToken = jwt.sign(
+      {
+        userId: user.id,
+      },
+      JWT_SECRET,
+      { expiresIn: "7d" },
+    );
+
+    // C. Save Refresh Token to Database (For revocation)
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { refreshToken: refreshToken },
+    });
+
+    res.cookie("refreshToken", refreshToken, {
+      httpOnly: true,
+      secure: true,
+      sameSite: "lax", // CSRF protection
+      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days in miliseconds
+    });
+
+    // 7 (Last Step). Response: Send sucess json message to user
+    res.status(200).json({
+      message: "Login successful!",
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: `${user.firstName}-${user.lastName}`,
+      },
+      refreshToken: refreshToken,
+      accessToken: accessToken,
+    });
+  } catch (error) {
+    console.error("Sign-in error:", error);
+    res.status(500).json({ message: "Internal server error." });
+  }
 });
 
-authRouter.post("/sign-out", (req, res) => {
+authRouter.post("/refresh", (req, res, next) => {
+  const { refreshToken, firstName, lastName, email, password } = req.body;
+
+  if (!refreshToken) {
+    return res.status(401).json("Refresh token missing");
+  }
+
+  try {
+    const decoded = jwt.verify(refreshToken, JWT_SECRET);
+    const accessToken = accessToken(firstName, lastName, email, password);
+    res.status().json({
+      message: "Successfully generated access-token",
+      newAccessToken: accessToken,
+    });
+    next();
+  } catch {
+    return res
+      .status(401)
+      .json({ message: "The refresh-token is innocorect or wrong." });
+  }
+});
+
+authRouter.post("/sign-out", async (req, res) => {
   res.send({ message: "sign-out" });
 });
 
