@@ -3,7 +3,7 @@ import jwt from "jsonwebtoken";
 import { JWT_SECRET } from "../configs/env.js";
 import bcrypt from "bcryptjs";
 import { prisma } from "../configs/prisma.js";
-import accessTokenFunction from "../constants/acess-token.js";
+import accessTokenFunction from "../constants/access-token.js";
 
 const authRouter = Router();
 
@@ -84,9 +84,7 @@ authRouter.post("/sign-in", async (req, res) => {
     // 4. Password verification | authentication: Compare plain text input with the stored hash.
     const isPasswordValid = await bcrypt.compare(password, user.password);
     if (!isPasswordValid) {
-      return res
-        .status(401)
-        .json({ message: "The email or password is wrong!" });
+      return res.status(401).json({ message: "Invalid email or password" });
     }
 
     // 5 Token Generation: Create the JWT if credentials are correct
@@ -157,6 +155,83 @@ authRouter.post("/refresh", (req, res, next) => {
 
 authRouter.post("/sign-out", async (req, res) => {
   res.send({ message: "sign-out" });
+});
+
+authRouter.post("/verify", async (req, res) => {
+  try {
+    const headerRefreshToken = req.cookies["refreshToken"];
+
+    // 1. Check the refresh token taken from api header
+    if (!headerRefreshToken)
+      return res.status(401).json({ message: "Not logged in" });
+
+    // 2. Verify JWT signature
+    const decoded = jwt.verify(headerRefreshToken, JWT_SECRET);
+
+    // 3. Check against database - is this token still valid?
+    const userToken = await prisma.user.findUnique({
+      where: { id: decoded.userId },
+      select: {
+        id: true,
+        email: true,
+        firstName: true,
+        lastName: true,
+        refreshToken: true,
+      },
+    });
+
+    // User not found or token doesn't match database record
+    if (!userToken || userToken.refreshToken !== headerRefreshToken) {
+      res.clearCookie("refreshToken");
+      return res.status(401).json({ message: "Invalid session, login again" });
+    }
+
+    // Check if expiring soon => issue new refresh token.
+    const expireIn = decoded.exp * 1000 - Date.now();
+    if (expireIn < 24 * 60 * 60 * 1000) {
+      const newRefreshToken = jwt.sign(
+        {
+          userId: decoded.userId,
+        },
+        JWT_SECRET,
+        { expiresIn: "7d" },
+      );
+
+      // Update in database
+      await prisma.user.update({
+        where: { id: userToken.id },
+        data: { refreshToken: newRefreshToken },
+      });
+
+      res.cookie("refreshToken", newRefreshToken, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: true,
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+      });
+    } // Issue new access token
+    const accessToken = jwt.sign(
+      {
+        userId: userToken.id,
+      },
+      JWT_SECRET,
+      { expiresIn: "15m" },
+    );
+
+    // Create a response for the frontend
+    res.json({
+      accessToken,
+      user: {
+        id: userToken.id,
+        email: userToken.email,
+        firstName: userToken.firstName,
+        lastName: userToken.lastName,
+      },
+    });
+  } catch (error) {
+    res.clearCookie("refreshToken");
+    return res.status(500).json({ message: "Invalid session, login again" });
+  }
 });
 
 export default authRouter;
