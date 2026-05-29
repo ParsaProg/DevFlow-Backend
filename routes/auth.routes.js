@@ -7,6 +7,12 @@ import accessTokenFunction from "../constants/access-token.js";
 
 const authRouter = Router();
 
+const getCookieOptions = () => ({
+  httpOnly: true,
+  secure: process.env.NODE_ENV === "production",
+  sameSite: "lax",
+});
+
 authRouter.post("/sign-up", async (req, res) => {
   try {
     const { email, firstName, lastName, password } = req.body;
@@ -154,16 +160,52 @@ authRouter.post("/refresh", (req, res, next) => {
 });
 
 authRouter.post("/sign-out", async (req, res) => {
-  res.send({ message: "sign-out" });
+  try {
+    // 1. Grab the refresh-token from frontend cookies. secure and lax.
+    const cookieRefreshToken = req.cookies?.["refreshToken"];
+
+    try {
+      if (cookieRefreshToken) {
+        // 2. Decode token to find the owner's database ID shell
+        const decoded = jwt.verify(cookieRefreshToken, JWT_SECRET);
+
+        // 3. Set the DB field to null so this specefic token is immdediately revoked every time user wants logout
+        await prisma.user.update({
+          where: { id: decoded.userId },
+          data: { refreshToken: null },
+        });
+      }
+    } catch (jwtError) {
+      console.warn("JWt error is:", jwtError);
+    }
+
+    res.clearCookie("refreshToken", getCookieOptions());
+
+    return res
+      .status(200)
+      .json({ success: true, message: "Logged out successfuly" });
+  } catch (error) {
+    console.warn("The logout error is: ", error);
+  }
 });
 
 authRouter.post("/verify", async (req, res) => {
   try {
     const headerRefreshToken = req.cookies["refreshToken"];
 
+    // Centralized cookie configuration options
+    const cookieOptions = {
+      httpOnly: true,
+      sameSite: "lax",
+      // ⚡ THE LOCALHOST FIX: false in development, true in production
+      secure: process.env.NODE_ENV === "production",
+      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+    };
+
     // 1. Check the refresh token taken from api header
-    if (!headerRefreshToken)
+    if (!headerRefreshToken) {
       return res.status(401).json({ message: "Not logged in" });
+    }
 
     // 2. Verify JWT signature
     const decoded = jwt.verify(headerRefreshToken, JWT_SECRET);
@@ -182,7 +224,7 @@ authRouter.post("/verify", async (req, res) => {
 
     // User not found or token doesn't match database record
     if (!userToken || userToken.refreshToken !== headerRefreshToken) {
-      res.clearCookie("refreshToken");
+      res.clearCookie("refreshToken", cookieOptions); // Added options here to ensure clearing works seamlessly cross-origin
       return res.status(401).json({ message: "Invalid session, login again" });
     }
 
@@ -203,13 +245,11 @@ authRouter.post("/verify", async (req, res) => {
         data: { refreshToken: newRefreshToken },
       });
 
-      res.cookie("refreshToken", newRefreshToken, {
-        httpOnly: true,
-        sameSite: "lax",
-        secure: true,
-        maxAge: 7 * 24 * 60 * 60 * 1000,
-      });
-    } // Issue new access token
+      // Issue the rotated refresh token using our corrected options
+      res.cookie("refreshToken", newRefreshToken, cookieOptions);
+    }
+
+    // Issue new short-lived access token
     const accessToken = jwt.sign(
       {
         userId: userToken.id,
@@ -219,7 +259,7 @@ authRouter.post("/verify", async (req, res) => {
     );
 
     // Create a response for the frontend
-    res.json({
+    return res.json({
       accessToken,
       user: {
         id: userToken.id,
@@ -229,8 +269,13 @@ authRouter.post("/verify", async (req, res) => {
       },
     });
   } catch (error) {
-    res.clearCookie("refreshToken");
-    return res.status(500).json({ message: "Invalid session, login again" });
+    // Ensure error clearing uses identical options configurations
+    res.clearCookie("refreshToken", {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+    });
+    return res.status(401).json({ message: "Invalid session, login again" });
   }
 });
 
