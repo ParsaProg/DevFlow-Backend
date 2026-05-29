@@ -4,7 +4,9 @@ import authRouter from "./routes/auth.routes.js";
 import userRouter from "./routes/user.routes.js";
 import authorize from "./middlewares/auth.middleware.js";
 import cors from "cors";
+import projectRouter from "./routes/project.routes.js";
 
+const baseEndpoint = "/api/v1";
 const app = express();
 
 // This line parses the json req from the body!
@@ -24,8 +26,9 @@ app.use((req, res, next) => {
 app.use(cors({ origin: "http://localhost:3000", credentials: true }));
 
 // Initializing the routes!
-app.use("/api/v1/auth", authRouter);
-app.use("/api/v1/users", authorize, userRouter);
+app.use(`${baseEndpoint}/auth`, authRouter);
+app.use(`${baseEndpoint}/users`, authorize, userRouter);
+app.use(`${baseEndpoint}/projects`, authorize, projectRouter);
 app.get("/", (req, res) => {
   res.send("Hello, it's route / or home");
 });
