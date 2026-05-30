@@ -11,8 +11,6 @@ const authorize = (request, response, next) => {
   }
 
   const token = authHeader.split(" ")[1];
-  console.log("JWT_SECRET is:", JWT_SECRET);
-  console.log("Token received:", token);
 
   try {
     const decoded = jwt.verify(token.trim(), JWT_SECRET.trim());
