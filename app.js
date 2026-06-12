@@ -5,6 +5,7 @@ import userRouter from "./routes/user.routes.js";
 import authorize from "./middlewares/auth.middleware.js";
 import cors from "cors";
 import projectRouter from "./routes/project.routes.js";
+import notificationsRouter from "./routes/notification.routes.js";
 
 const baseEndpoint = "/api/v1";
 const app = express();
@@ -23,12 +24,20 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use(cors({ origin: "http://localhost:3000", credentials: true }));
+app.use(
+  cors({
+    origin: "http://localhost:3000",
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+  }),
+);
 
 // Initializing the routes!
 app.use(`${baseEndpoint}/auth`, authRouter);
 app.use(`${baseEndpoint}/users`, authorize, userRouter);
 app.use(`${baseEndpoint}/projects`, authorize, projectRouter);
+app.use(`${baseEndpoint}/notifications`, authorize, notificationsRouter);
 app.get("/", (req, res) => {
   res.send("Hello, it's route / or home");
 });
