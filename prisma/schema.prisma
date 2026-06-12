@@ -6,6 +6,22 @@ datasource db {
     provider = "postgresql"
 }
 
+// =========================================================================
+// Enums
+// =========================================================================
+
+enum NotificationType {
+    PROJECT_INVITE // Requires Action (Accept/Decline)
+    SYSTEM_ANNOUNCEMENT // Platform News / Global Admins Broadcasts
+}
+
+enum NotificationStatus {
+    PENDING
+    ACCEPTED
+    DECLINED
+    READ
+}
+
 enum Role {
     ADMIN
     MEMBER
@@ -25,6 +41,10 @@ enum Priority {
     URGENT
 }
 
+// =========================================================================
+// Models
+// =========================================================================
+
 model User {
     id           String   @id @default(uuid())
     email        String   @unique
@@ -37,12 +57,13 @@ model User {
     updatedAt    DateTime @updatedAt
 
     // Relations
-    projectMembers ProjectMember[]
-    assignedIssues Issue[]         @relation("Assignee")
-    createdIssues  Issue[]         @relation("Creator")
-    comments       Comment[]
-    activities     ActivityLog[]
-    assignedTasks  Task[]          @relation("TaskAssignee")
+    projectMembers    ProjectMember[]
+    assignedIssues    Issue[]        @relation("Assignee")
+    createdIssues     Issue[]        @relation("Creator")
+    comments          Comment[]
+    activities        ActivityLog[]
+    assignedTasks     Task[]         @relation("TaskAssignee")
+    notificationsSent Notification[] @relation("NotificationSender") // 🟢 Fixed Back-Relation link
 }
 
 model Project {
@@ -54,10 +75,11 @@ model Project {
     updatedAt   DateTime @updatedAt
 
     // Relations
-    members    ProjectMember[]
-    issues     Issue[]
-    activities ActivityLog[]
-    boards     Board[]
+    members       ProjectMember[]
+    issues        Issue[]
+    activities    ActivityLog[]
+    boards        Board[]
+    notifications Notification[] // 🟢 Fixed Back-Relation link
 }
 
 model ProjectMember {
@@ -166,4 +188,24 @@ model ActivityLog {
     project    Project? @relation(fields: [projectId], references: [id])
     issueId    String?
     issue      Issue?   @relation(fields: [issueId], references: [id])
+}
+
+model Notification {
+    id         String             @id @default(uuid())
+    type       NotificationType   @default(SYSTEM_ANNOUNCEMENT)
+    status     NotificationStatus @default(PENDING)
+    title      String
+    message    String             @db.Text
+    targetUser String             @default("*")
+
+    // Action Context Assets
+    senderId  String?
+    sender    User?    @relation("NotificationSender", fields: [senderId], references: [id], onDelete: SetNull) // 🟢 Named explicitly to avoid conflicts
+    projectId String?
+    project   Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+
+    @@index([targetUser])
 }
