@@ -41,7 +41,7 @@ authRouter.post("/sign-up", async (req, res) => {
 
     const newUser = await prisma.user.create({
       data: {
-        email,
+        email: email.trim().toLowerCase(),
         firstName,
         lastName,
         password: hashedPassword,
@@ -137,25 +137,46 @@ authRouter.post("/sign-in", async (req, res) => {
   }
 });
 
-authRouter.post("/refresh", (req, res, next) => {
-  const { refreshToken, firstName, lastName, email, password } = req.body;
-
-  if (!refreshToken) {
-    return res.status(401).json("Refresh token missing");
-  }
-
+authRouter.post("/refresh", async (req, res) => {
   try {
-    const decoded = jwt.verify(refreshToken, JWT_SECRET);
-    const accessToken = accessToken(firstName, lastName, email, password);
-    res.status().json({
-      message: "Successfully generated access-token",
-      newAccessToken: accessToken,
+    // Read the refresh token from secure incoming cookies
+    const cookieRefreshToken = req.cookies?.["refreshToken"];
+
+    if (!cookieRefreshToken) {
+      return res.status(401).json({ message: "Refresh token missing" });
+    }
+
+    // Verify token validity
+    const decoded = jwt.verify(cookieRefreshToken, JWT_SECRET);
+
+    // Look up user data fields matching database records
+    const user = await prisma.user.findUnique({
+      where: { id: decoded.userId },
     });
-    next();
-  } catch {
+
+    // Revocation check: Ensure token matches what's stored in the database
+    if (!user || user.refreshToken !== cookieRefreshToken) {
+      res.clearCookie("refreshToken", getCookieOptions());
+      return res.status(401).json({ message: "Invalid session metadata." });
+    }
+
+    // Generate a fresh new access token
+    const newAccessToken = jwt.sign(
+      { id: user.id, email: user.email },
+      JWT_SECRET,
+      { expiresIn: "15m" },
+    );
+
+    return res.status(200).json({
+      message: "Successfully generated access-token",
+      accessToken: newAccessToken,
+    });
+  } catch (error) {
+    console.error("Refresh route error:", error);
+    res.clearCookie("refreshToken", getCookieOptions());
     return res
       .status(401)
-      .json({ message: "The refresh-token is innocorect or wrong." });
+      .json({ message: "The refresh-token is expired or incorrect." });
   }
 });
 
